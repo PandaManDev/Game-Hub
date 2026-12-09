@@ -147,26 +147,42 @@ class GameHubBridge:
         seen_games = set()
 
         steam_roots = []
-        try:
-            import winreg
-            for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
-                for view in (winreg.KEY_READ | getattr(winreg, "KEY_WOW64_64KEY", 0),
-                             winreg.KEY_READ | getattr(winreg, "KEY_WOW64_32KEY", 0)):
-                    try:
-                        with winreg.OpenKey(hive, r"SOFTWARE\Valve\Steam", 0, view) as key:
-                            steam_path = winreg.QueryValueEx(key, "InstallPath")[0]
-                            if steam_path:
-                                steam_roots.append(steam_path)
-                            break
-                    except OSError:
-                        pass
-        except Exception:
-            pass
+        if sys.platform == 'win32':
+            try:
+                import winreg
+                for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+                    for view in (winreg.KEY_READ | getattr(winreg, "KEY_WOW64_64KEY", 0),
+                                 winreg.KEY_READ | getattr(winreg, "KEY_WOW64_32KEY", 0)):
+                        try:
+                            with winreg.OpenKey(hive, r"SOFTWARE\Valve\Steam", 0, view) as key:
+                                steam_path = winreg.QueryValueEx(key, "InstallPath")[0]
+                                if steam_path:
+                                    steam_roots.append(steam_path)
+                                break
+                        except OSError:
+                            pass
+            except Exception:
+                pass
 
-        steam_roots += [
-            os.path.expandvars(r"%PROGRAMFILES(X86)%\Steam"),
-            os.path.expandvars(r"%PROGRAMFILES%\Steam"),
-        ]
+            steam_roots += [
+                os.path.expandvars(r"%PROGRAMFILES(X86)%\Steam"),
+                os.path.expandvars(r"%PROGRAMFILES%\Steam"),
+            ]
+        elif sys.platform == 'darwin':
+            # macOS Steam locations
+            steam_roots += [
+                os.path.expanduser("~/Library/Application Support/Steam"),
+                "/Applications/Steam.app/Contents/MacOS",
+            ]
+        else:
+            # Linux Steam locations
+            steam_roots += [
+                os.path.expanduser("~/.steam/steam"),
+                os.path.expanduser("~/.local/share/Steam"),
+                os.path.expanduser("~/Steam"),
+                "/usr/share/steam",
+                "/var/lib/flatpak/app/com.valvesoftware.Steam/current/active/files/steam",
+            ]
         library_roots = []
         seen_steam_roots = set()
         for steam_root in steam_roots:
@@ -209,7 +225,14 @@ class GameHubBridge:
                     if key in seen_games:
                         continue
                     seen_games.add(key)
-                    launch_path = "steam://rungameid/" + appid if appid else os.path.join(library_root, "Steam.exe")
+                    if appid:
+                        launch_path = "steam://rungameid/" + appid
+                    elif sys.platform == 'win32':
+                        launch_path = os.path.join(library_root, "Steam.exe")
+                    elif sys.platform == 'darwin':
+                        launch_path = os.path.join(library_root, "steam_osx")
+                    else:
+                        launch_path = os.path.join(library_root, "steam")
                     icon = self._steam_icon(library_root, appid)
                     if not icon:
                         for steam_root in steam_roots:
@@ -222,38 +245,43 @@ class GameHubBridge:
                 except Exception:
                     pass
 
-        epic_root = os.path.expandvars(r"%PROGRAMDATA%\Epic\EpicGamesLauncher\Data\Manifests")
-        if os.path.isdir(epic_root):
-            for name in os.listdir(epic_root):
-                if not name.lower().endswith(".item"):
-                    continue
-                try:
-                    data = json.loads(open(os.path.join(epic_root, name), "r", encoding="utf-8").read())
-                    title = data.get("DisplayName") or data.get("AppName")
-                    executable = data.get("LaunchExecutable")
-                    install_location = data.get("InstallLocation")
-                    if not title:
+        # Epic Games (Windows only - no official Linux/macOS support)
+        if sys.platform == 'win32':
+            epic_root = os.path.expandvars(r"%PROGRAMDATA%\Epic\EpicGamesLauncher\Data\Manifests")
+            if os.path.isdir(epic_root):
+                for name in os.listdir(epic_root):
+                    if not name.lower().endswith(".item"):
                         continue
-                    launch_path = os.path.join(install_location, executable) if install_location and executable else ""
-                    if launch_path and not os.path.isfile(launch_path):
-                        launch_path = ""
-                    if launch_path:
-                        key = title.lower()
-                        if key not in seen_games:
-                            seen_games.add(key)
-                            icon = ""
-                            for field in ("AppIcon", "Icon", "SmallIcon", "SplashImage"):
-                                candidate = data.get(field)
-                                if isinstance(candidate, str):
-                                    candidate_path = candidate if os.path.isabs(candidate) else os.path.join(install_location or "", candidate)
-                                    icon = self._icon_data(candidate_path)
-                                    if icon:
-                                        break
-                            games.append({"name": title, "path": launch_path, "kind": "Epic Games", "icon": icon})
-                except Exception:
-                    pass
+                    try:
+                        data = json.loads(open(os.path.join(epic_root, name), "r", encoding="utf-8").read())
+                        title = data.get("DisplayName") or data.get("AppName")
+                        executable = data.get("LaunchExecutable")
+                        install_location = data.get("InstallLocation")
+                        if not title:
+                            continue
+                        launch_path = os.path.join(install_location, executable) if install_location and executable else ""
+                        if launch_path and not os.path.isfile(launch_path):
+                            launch_path = ""
+                        if launch_path:
+                            key = title.lower()
+                            if key not in seen_games:
+                                seen_games.add(key)
+                                icon = ""
+                                for field in ("AppIcon", "Icon", "SmallIcon", "SplashImage"):
+                                    candidate = data.get(field)
+                                    if isinstance(candidate, str):
+                                        candidate_path = candidate if os.path.isabs(candidate) else os.path.join(install_location or "", candidate)
+                                        icon = self._icon_data(candidate_path)
+                                        if icon:
+                                            break
+                                games.append({"name": title, "path": launch_path, "kind": "Epic Games", "icon": icon})
+                    except Exception:
+                        pass
 
-        library_file = os.path.join(os.path.expandvars(r"%APPDATA%"), "GameHub", "library.json")
+        if sys.platform == 'win32':
+            library_file = os.path.join(os.path.expandvars(r"%APPDATA%"), "GameHub", "library.json")
+        else:
+            library_file = os.path.join(os.path.expanduser("~/.config"), "GameHub", "library.json")
         if os.path.isfile(library_file):
             try:
                 saved = json.loads(open(library_file, "r", encoding="utf-8").read())
@@ -278,16 +306,25 @@ class GameHubBridge:
             root = tk.Tk()
             root.withdraw()
             root.attributes("-topmost", True)
+            if sys.platform == 'win32':
+                filetypes = [("Executables", "*.exe"), ("Shortcuts", "*.lnk"), ("All files", "*.*")]
+            elif sys.platform == 'darwin':
+                filetypes = [("Applications", "*.app"), ("All files", "*.*")]
+            else:
+                filetypes = [("Executables", "*"), ("All files", "*.*")]
             path = filedialog.askopenfilename(
                 title="Add game",
-                filetypes=[("Executables", "*.exe"), ("Shortcuts", "*.lnk"), ("All files", "*.*")],
+                filetypes=filetypes,
             )
             root.destroy()
             if not path:
                 return {"game": None}
             name = os.path.splitext(os.path.basename(path))[0]
             item = {"name": name, "path": path, "kind": "Added game"}
-            library_dir = os.path.join(os.path.expandvars(r"%APPDATA%"), "GameHub")
+            if sys.platform == 'win32':
+                library_dir = os.path.join(os.path.expandvars(r"%APPDATA%"), "GameHub")
+            else:
+                library_dir = os.path.join(os.path.expanduser("~/.config"), "GameHub")
             os.makedirs(library_dir, exist_ok=True)
             library_file = os.path.join(library_dir, "library.json")
             saved = []
@@ -309,7 +346,12 @@ class GameHubBridge:
     def launch(self, path):
         if path:
             try:
-                os.startfile(path)
+                if sys.platform == 'win32':
+                    os.startfile(path)
+                elif sys.platform == 'darwin':
+                    subprocess.run(['open', path], check=True)
+                else:
+                    subprocess.run(['xdg-open', path], check=True)
             except Exception as error:
                 return {"ok": False, "error": str(error)}
         return {"ok": True}
