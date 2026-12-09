@@ -7,7 +7,7 @@ REM The .pyc is Python 3.15 bytecode, so the build must use Python 3.15.
 set PY=py -3.15
 
 %PY% --version || (echo Python 3.15 not found. Install it or edit PY in this file. & pause & exit /b 1)
-%PY% -m pip install --upgrade pyinstaller pywebview || (pause & exit /b 1)
+%PY% -m pip install --upgrade pyinstaller pywebview pypresence || (pause & exit /b 1)
 
 %PY% -m PyInstaller --noconfirm --clean --onefile --windowed --name GameHub --icon gamehub.ico ^
   --add-data "gamehub_desktop.cpython-315.pyc;." ^
@@ -20,6 +20,7 @@ set PY=py -3.15
   --hidden-import http.server --hidden-import socketserver ^
   --hidden-import urllib.parse --hidden-import urllib.request ^
   --hidden-import threading --hidden-import subprocess --hidden-import json ^
+  --hidden-import pypresence ^
   gamehub_exe.py
 if errorlevel 1 (echo PyInstaller failed. & pause & exit /b 1)
 
